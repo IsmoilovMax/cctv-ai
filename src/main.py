@@ -6,6 +6,7 @@ from ultralytics import YOLO
 from detectors.age_gender import AgeGender
 from detectors.face_detector import FaceDetector
 from detectors.fall_detector import FallDetector
+from tracking.reid import ReID
 from tracking.tracker import Tracker
 
 # SETTINGS
@@ -13,6 +14,7 @@ from tracking.tracker import Tracker
 FACE_MODEL = "models/face_detection_yunet_2026may.onnx"
 AGE_GENDER_MODEL = "models/genderage.onnx"
 FALL_MODEL = "yolo26n-pose.pt"
+REID_MODEL = "models/w600k_mbf.onnx"
 # VIDEO_PATH = "videos/face-demographics-walking.mp4"
 VIDEO_PATH = "videos/standing-fall.mp4"
 
@@ -38,6 +40,8 @@ face_detector = FaceDetector(FACE_MODEL)
 
 age_gender = AgeGender(AGE_GENDER_MODEL)
 
+# ReID
+reid = ReID(REID_MODEL)
 
 # FALL DETECTION
 
@@ -59,6 +63,8 @@ if not cap.isOpened():
 tracker = Tracker(
     iou_threshold=IOU_THRESHOLD,
     track_timeout=TRACK_TIMEOUT,
+    reid_timeout=600.0,
+    reid_threshold=0.55,
 )
 
 
@@ -103,18 +109,21 @@ while True:
             if fw <= 0 or fh <= 0:
                 continue
 
-            detections.append(
-                (
-                    x,
-                    y,
-                    fw,
-                    fh,
-                )
+            embedding = reid.get_embedding(
+                frame,
+                face,
             )
 
-        # TRACKING
+            detections.append(
+                {
+                    "bbox": (x, y, fw, fh),
+                    "embedding": embedding,
+                }
+            )
 
-    tracks = tracker.update(detections)
+    # TRACKING
+
+    tracks = tracker.update(detections, reid)
 
     # AGE / GENDER ANALYSIS
 

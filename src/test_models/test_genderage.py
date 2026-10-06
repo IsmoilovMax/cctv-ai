@@ -286,7 +286,7 @@ while True:
         y1 = max(0, int(y))
 
         x2 = min(width, int(x + w))
-
+    
         y2 = min(height, int(y + h))
 
         cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
@@ -320,3 +320,4 @@ while True:
 
 cap.release()
 cv2.destroyAllWindows()
+
