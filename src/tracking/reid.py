@@ -1,7 +1,10 @@
+"""ArcFace (MobileFaceNet) asosida yuz embedding'larini hisoblash."""
+
 import cv2
 import numpy as np
 import openvino as ov
 
+# 112x112 ArcFace kirishi uchun standart 5 nuqtali landmark shabloni
 ARC_FACE_TEMPLATE = np.array(
     [
         [38.2946, 51.6963],
@@ -13,96 +16,37 @@ ARC_FACE_TEMPLATE = np.array(
     dtype=np.float32,
 )
 
+INPUT_SIZE = 112
+
 
 class ReID:
 
-    def __init__(self, model_path):
-
+    def __init__(self, model_path, device="CPU"):
         core = ov.Core()
-
-        model = core.read_model(model_path)
-
-        self.compiled_model = core.compile_model(
-            model,
-            "CPU",
-        )
-
+        self.compiled_model = core.compile_model(core.read_model(str(model_path)), device)
         self.input_layer = self.compiled_model.input(0)
-
         self.output_layer = self.compiled_model.output(0)
 
-    def get_embedding(
-        self,
-        frame,
-        face,
-    ):
+    def align(self, frame, face):
+        """YuNet landmark'lari bo'yicha yuzni 112x112 shablonga tekislaydi."""
+        landmarks = np.asarray(face[4:14], dtype=np.float32).reshape(5, 2)
 
-        landmarks = np.array(
-            [
-                face[4:6],
-                face[6:8],
-                face[8:10],
-                face[10:12],
-                face[12:14],
-            ],
-            dtype=np.float32,
-        )
-
-        matrix, _ = cv2.estimateAffinePartial2D(
-            landmarks,
-            ARC_FACE_TEMPLATE,
-            method=cv2.LMEDS,
-        )
-
+        matrix, _ = cv2.estimateAffinePartial2D(landmarks, ARC_FACE_TEMPLATE, method=cv2.LMEDS)
         if matrix is None:
             return None
 
-        aligned_face = cv2.warpAffine(
-            frame,
-            matrix,
-            (112, 112),
-            borderValue=0,
-        )
+        return cv2.warpAffine(frame, matrix, (INPUT_SIZE, INPUT_SIZE), borderValue=0)
 
-        aligned_face = cv2.cvtColor(
-            aligned_face,
-            cv2.COLOR_BGR2RGB,
-        )
-
-        aligned_face = aligned_face.astype(np.float32)
-
-        aligned_face = (aligned_face - 127.5) / 127.5
-
-        aligned_face = aligned_face.transpose(
-            2,
-            0,
-            1,
-        )
-
-        aligned_face = aligned_face[None, ...]
-
-        result = self.compiled_model({self.input_layer: aligned_face})
-
-        embedding = result[self.output_layer][0]
-
-        norm = np.linalg.norm(embedding)
-
-        if norm == 0:
+    def get_embedding(self, frame, face):
+        """L2-normallashtirilgan 512 o'lchamli embedding yoki None."""
+        aligned = self.align(frame, face)
+        if aligned is None:
             return None
 
-        embedding = embedding / norm
+        blob = cv2.cvtColor(aligned, cv2.COLOR_BGR2RGB).astype(np.float32)
+        blob = ((blob - 127.5) / 127.5).transpose(2, 0, 1)[None, ...]
 
-        return embedding
+        embedding = self.compiled_model({self.input_layer: blob})[self.output_layer][0]
 
-    def similarity(
-        self,
-        embedding_a,
-        embedding_b,
-    ):
-
-        return float(
-            np.dot(
-                embedding_a,
-                embedding_b,
-            )
-        )
+        norm = np.linalg.norm(embedding)
+        return embedding / norm if norm > 0 else None

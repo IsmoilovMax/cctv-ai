@@ -1,0 +1,52 @@
+[
+  {
+    "id": 1,
+    "gender": "Female",
+    "age": 30.3
+  },
+  {
+    "id": 2,
+    "gender": "Female",
+    "age": 31.2
+  },
+  {
+    "id": 3,
+    "gender": "Female",
+    "age": 30.3
+  },
+  {
+    "id": 4,
+    "gender": "Male",
+    "age": 50.8
+  },
+  {
+    "id": 5,
+    "gender": "Female",
+    "age": 34.4
+  },
+  {
+    "id": 6,
+    "gender": "Female",
+    "age": 46.0
+  },
+  {
+    "id": 7,
+    "gender": "Female",
+    "age": 39.8
+  },
+  {
+    "id": 8,
+    "gender": "Male",
+    "age": 35.0
+  },
+  {
+    "id": 9,
+    "gender": "Female",
+    "age": 51.7
+  },
+  {
+    "id": 10,
+    "gender": "Female",
+    "age": 32.1
+  }
+]

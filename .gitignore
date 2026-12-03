@@ -5,6 +5,7 @@ venv/
 # Python cache
 __pycache__/
 *.pyc
+.pytest_cache/
 
 # Environment variables
 .env
@@ -21,6 +22,9 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+
+# Ultralytics outputs
+runs/
 
 # Logs
 *.log

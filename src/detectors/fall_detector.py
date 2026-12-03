@@ -1,108 +1,131 @@
+"""Pose keypoint'lari asosida qoidaga asoslangan yiqilish detektori (bitta odam uchun)."""
+
 import math
 from collections import deque
 
+import numpy as np
+
+# COCO keypoint indekslari
+LEFT_SHOULDER, RIGHT_SHOULDER = 5, 6
+LEFT_HIP, RIGHT_HIP = 11, 12
+
 
 class FallDetector:
+    """Bitta odamning yiqilish holatini kuzatadi.
 
-    def __init__(self, history_size=10, fall_angle=45, horizontal_ratio=1.2):
+    Yiqilish: tana gorizontalga yaqin (burchak >= fall_angle) VA
+    (burchak tez o'zgargan YOKI tana kengligi balandligidan katta).
 
-        self.history_size = history_size
+    Tiklanish: odam `recovery_frames` kadr davomida tik turgan bo'lsa (torso
+    vertikal VA tana balandligi yiqilishdan oldingisining kamida
+    `recovery_height` qismi), holat qaytadan NORMAL bo'ladi. Polda tik
+    o'tirish tiklanish hisoblanmaydi.
+    """
+
+    def __init__(
+        self,
+        fall_angle=45.0,
+        horizontal_ratio=1.2,
+        rapid_change=20.0,
+        recovery_frames=15,
+        recovery_height=0.75,
+        min_confidence=0.3,
+        history_size=10,
+    ):
         self.fall_angle = fall_angle
         self.horizontal_ratio = horizontal_ratio
+        self.rapid_change = rapid_change
+        self.recovery_frames = recovery_frames
+        self.recovery_height = recovery_height
+        self.min_confidence = min_confidence
 
         self.angle_history = deque(maxlen=history_size)
-
+        self.height_history = deque(maxlen=history_size * 3)
+        self.standing_height = 0.0
+        self.upright_frames = 0
         self.is_fallen = False
 
-    def calculate_body_angle(self, keypoints):
+        self.angle = 0.0
+        self.ratio = 0.0
 
-        left_shoulder = keypoints[5]
-        right_shoulder = keypoints[6]
+    def _valid_mask(self, keypoints, confidences):
+        mask = (keypoints[:, 0] > 0) & (keypoints[:, 1] > 0)
+        if confidences is not None:
+            mask &= confidences >= self.min_confidence
+        return mask
 
-        left_hip = keypoints[11]
-        right_hip = keypoints[12]
+    @staticmethod
+    def body_angle(keypoints, valid):
+        """Yelka markazi -> son markazi chizig'ining vertikaldan og'ishi (gradus).
 
-        shoulder_x = (left_shoulder[0] + right_shoulder[0]) / 2
+        Torso nuqtalari ko'rinmasa None qaytaradi.
+        """
+        torso = [LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP]
+        if not all(valid[i] for i in torso):
+            return None
 
-        shoulder_y = (left_shoulder[1] + right_shoulder[1]) / 2
+        shoulder = (keypoints[LEFT_SHOULDER] + keypoints[RIGHT_SHOULDER]) / 2
+        hip = (keypoints[LEFT_HIP] + keypoints[RIGHT_HIP]) / 2
+        dx, dy = hip - shoulder
 
-        hip_x = (left_hip[0] + right_hip[0]) / 2
+        return math.degrees(math.atan2(abs(dx), abs(dy)))
 
-        hip_y = (left_hip[1] + right_hip[1]) / 2
+    @staticmethod
+    def body_extent(keypoints, valid):
+        """Ko'rinadigan keypoint'lar qamrab olgan sohaning (eni, bo'yi)."""
+        points = keypoints[valid]
+        if len(points) < 2:
+            return 0.0, 0.0
+        return float(np.ptp(points[:, 0])), float(np.ptp(points[:, 1]))
 
-        dx = hip_x - shoulder_x
-        dy = hip_y - shoulder_y
+    def update(self, keypoints, confidences=None):
+        """Yangi kadr keypoint'larini qayta ishlaydi va yiqilish holatini qaytaradi.
 
-        angle = math.degrees(math.atan2(abs(dx), abs(dy)))
+        keypoints: (17, 2) massiv, confidences: (17,) massiv yoki None.
+        """
+        keypoints = np.asarray(keypoints, dtype=np.float32)
+        if confidences is not None:
+            confidences = np.asarray(confidences, dtype=np.float32)
 
-        return angle
+        valid = self._valid_mask(keypoints, confidences)
+        angle = self.body_angle(keypoints, valid)
 
-    def calculate_body_ratio(self, keypoints):
+        # Torso ko'rinmasa — oldingi holatni saqlaymiz
+        if angle is None:
+            return self.is_fallen
 
-        valid_points = []
-
-        for point in keypoints:
-
-            x, y = point
-
-            if x > 0 and y > 0:
-
-                valid_points.append((x, y))
-
-        if not valid_points:
-            return 0
-
-        xs = [point[0] for point in valid_points]
-
-        ys = [point[1] for point in valid_points]
-
-        width = max(xs) - min(xs)
-        height = max(ys) - min(ys)
-
-        if height <= 0:
-            return 0
-
-        return width / height
-
-    def detect(self, keypoints):
-
-        angle = self.calculate_body_angle(keypoints)
-
-        ratio = self.calculate_body_ratio(keypoints)
-
+        width, height = self.body_extent(keypoints, valid)
+        self.angle = angle
+        self.ratio = width / height if height > 0 else 0.0
         self.angle_history.append(angle)
-
-        recent_angles = list(self.angle_history)
-
-        # Keep fall state once detected
-
-        if self.is_fallen:
-
-            return True, angle, ratio
-
-        if len(recent_angles) < 3:
-
-            return False, angle, ratio
-
-        previous_angle = recent_angles[-3]
-
-        angle_change = angle - previous_angle
 
         is_horizontal = angle >= self.fall_angle
 
-        rapid_change = angle_change >= 20
+        if self.is_fallen:
+            is_standing = not is_horizontal and height >= self.standing_height * self.recovery_height
+            self.upright_frames = self.upright_frames + 1 if is_standing else 0
+            if self.upright_frames >= self.recovery_frames:
+                self.reset()
+            return self.is_fallen
 
-        wide_body = ratio >= self.horizontal_ratio
+        self.height_history.append(height)
 
-        fall_detected = is_horizontal and (rapid_change or wide_body)
+        if len(self.angle_history) < 3:
+            return False
 
-        if fall_detected:
+        rapid_change = angle - self.angle_history[-3] >= self.rapid_change
+        wide_body = self.ratio >= self.horizontal_ratio
 
+        if is_horizontal and (rapid_change or wide_body):
             self.is_fallen = True
+            self.upright_frames = 0
+            self.standing_height = max(self.height_history)
 
-        return (self.is_fallen, angle, ratio)
+        return self.is_fallen
 
     def reset(self):
-
         self.is_fallen = False
+        self.upright_frames = 0
+        self.standing_height = 0.0
         self.angle_history.clear()
+        self.height_history.clear()
